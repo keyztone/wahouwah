@@ -2,7 +2,7 @@
 /* WahouWah web controller — Web Bluetooth port of the Keyztone Xamarin app.
    Protocol taken from Firmware/ble_wah.h and Keyztone.MyWahFactory (WahPedalCommunicationService, *DataHandshake). */
 
-const APP_VERSION = 'web 1.1.1';
+const APP_VERSION = 'web 1.2.0';
 const MIN_FW = '1.1.1';
 
 // ───────────────────────── Protocol ─────────────────────────
@@ -26,12 +26,15 @@ const LABELS = {
   bypass: [[BYPASS.AUTO, 'Auto Heel'], [BYPASS.EXTERNAL, 'External Wah'], [BYPASS.INTERNAL, 'WahouWah']],
   curve: [[CURVE.RAW, 'Natural'], [CURVE.LOG, 'Heel Boost'], [CURVE.EXP, 'Toe Boost']],
 };
-// Firmware 1.2.3 replaced the log / exp curves: LOG plays the whole range between 15 % and 85 % of the
-// travel (volume pedal driving a wah sound), EXP is a gentle S curve (wah pedal driving a volume sound).
+// Firmware 1.2.3 replaced the log / exp curves: LOG (Short Stroke) plays the whole range between 60 % and 97 %
+// of the travel (volume pedal driving a wah sound), EXP (Long Stroke) is finer at the heel and livelier toward
+// the toe (wah pedal driving a volume sound), 128 + N is a custom start point at N %.
 const CURVE_LABELS_OLD = LABELS.curve;
 const CURVE_LABELS_123 = [[CURVE.RAW, 'Natural'], [CURVE.LOG, 'Short Stroke'], [CURVE.EXP, 'Long Stroke']];
 const setCurveLabels = fw => { LABELS.curve = fw && fwAtLeast(fw, '1.2.3') ? CURVE_LABELS_123 : CURVE_LABELS_OLD; };
-const label = (k, v) => (LABELS[k].find(x => x[0] === v) || [0, '?'])[1];
+const CURVE_CUSTOM = 128;   // CURVE_RESPONSE >= 128 : custom stroke starting at (value - 128) % of the travel (firmware 1.2.3)
+const isShortCurve = v => v === CURVE.LOG || v >= CURVE_CUSTOM;
+const label = (k, v) => k === 'curve' && v >= CURVE_CUSTOM ? `Custom (${v - CURVE_CUSTOM} %)` : (LABELS[k].find(x => x[0] === v) || [0, '?'])[1];
 const COLORS = ['red', 'green', 'blue', 'yellow', 'aqua', 'purple'];
 const kSvg = i => `assets/K-${COLORS[i] || 'red'}.svg`;
 
@@ -429,7 +432,8 @@ const ui = {
       const field = (title, key, lkey, items) => {
         const f = el('div', 'field', `<label>${title}</label><button class="drop"><span>${esc(label(lkey, d[key]))}</span><img src="assets/shape-arrow-dropbox.svg" alt=""></button>`);
         f.querySelector('button').onclick = async () => {
-          const r = await pick(title, items());
+          let r = await pick(title, items());
+          if (r === 'custom') r = await this.strokeWizard(d);
           if (r !== undefined && r !== d[key]) { d[key] = r; this.touch(); this.renderEdit(); }
         };
         return f;
@@ -439,12 +443,13 @@ const ui = {
       fields.append(
         field('CONTROLLER', 'SOURCE', 'source', () => opts('source')),
         field('BYPASS', 'BYPASS_SOURCE', 'bypass', () => opts('bypass').map(x => ({ ...x, disabled: x.value === BYPASS.AUTO && d.AUTO }))),
-        field('STROKE', 'CURVE_RESPONSE', 'curve', () => opts('curve').map(x => ({ ...x, disabled: x.value === CURVE.LOG && d.AUTO }))));
+        field('STROKE', 'CURVE_RESPONSE', 'curve', () => opts('curve').map(x => ({ ...x, disabled: x.value === CURVE.LOG && d.AUTO }))
+          .concat(S.fw && fwAtLeast(S.fw, '1.2.3') ? [{ value: 'custom', label: 'Custom…', disabled: d.AUTO }] : [])));
       o.append(fields, knob({ desc: 'Gain', type: 'Gain', max: 128, ...bind('GAIN') }));
       v.append(o, el('div', 'sep'));
       const auto = el('div', 'auto', `<span>AUTO</span><button class="circle"><img src="assets/autowah_check_${d.AUTO ? 'on' : 'off'}.svg" alt=""></button>`);
       auto.querySelector('button').onclick = () => {
-        if (d.BYPASS_SOURCE === BYPASS.AUTO || d.CURVE_RESPONSE === CURVE.LOG) return toast(`Auto is not available with Auto Heel bypass or ${label('curve', CURVE.LOG)} stroke`);
+        if (d.BYPASS_SOURCE === BYPASS.AUTO || isShortCurve(d.CURVE_RESPONSE)) return toast(`Auto is not available with Auto Heel bypass, ${label('curve', CURVE.LOG)} or Custom stroke`);
         d.AUTO = !d.AUTO; this.touch(); this.renderEdit();
       };
       v.append(auto, el('div', 'fastslow' + (d.AUTO ? '' : ' off'), '<span>FAST</span><span>SLOW</span>'));
@@ -456,6 +461,34 @@ const ui = {
         v.append(el('p', 'sweep', `Sweep ${FREQ[a]} Hz ↔ ${FREQ[b]} Hz`));
       }
     }
+  },
+  // Custom stroke: the user puts the pedal where the effect should start and presses SET.
+  // In calibration notification mode the pedal sends its raw position (before the stroke curve).
+  async strokeWizard(d) {
+    const wah = d.SOURCE === SRC.WAH;
+    const a = wah ? S.calib.WAH_TOE : S.calib.EXP_TOE, b = wah ? S.calib.WAH_HEEL : S.calib.EXP_HEEL;
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    if (!(hi > lo)) { await alertBox('Calibrate the pedal first.', 'Custom Stroke'); return undefined; }
+    const pct = () => Math.round(Math.max(0, Math.min(90, (S.pedal - lo) / (hi - lo) * 100)));
+    let r;
+    try {
+      await enterMode('calib');
+      try { S.pedal = (await io.read(CH.pedal)).getUint16(0, true); } catch (e) { /* wait for a notification */ }
+      r = await modal((f, close) => {
+        f.append(el('h2', '', 'Custom Stroke'),
+          el('p', '', 'Put the pedal where the effect should start, then press SET. The whole range is played from there to the toe.'));
+        const mc = el('div', 'mc', '<span>Start point</span><span class="n">-</span>'), num = mc.querySelector('.n');
+        f.append(mc);
+        const show = () => { num.textContent = pct() + ' %'; };
+        this.onPedal = show; show();
+        const acts = el('div', 'acts'), no = el('button', 'btn', 'Cancel'), ok = el('button', 'btn', 'SET');
+        no.onclick = () => close(undefined); ok.onclick = () => close(CURVE_CUSTOM + pct());
+        acts.append(no, ok); f.append(acts);
+      });
+    } catch (e) { fail(e); r = undefined; }
+    this.onPedal = null;
+    await enterMode('edit').catch(() => {});
+    return r;
   },
   async leaveEdit() {   // called before leaving the edit page; false = stay
     const E = this.E; if (!E) return true;
