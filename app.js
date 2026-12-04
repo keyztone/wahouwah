@@ -2,7 +2,7 @@
 /* WahouWah web controller — Web Bluetooth port of the Keyztone Xamarin app.
    Protocol taken from Firmware/ble_wah.h and Keyztone.MyWahFactory (WahPedalCommunicationService, *DataHandshake). */
 
-const APP_VERSION = 'web 1.1.0';
+const APP_VERSION = 'web 1.1.1';
 const MIN_FW = '1.1.1';
 
 // ───────────────────────── Protocol ─────────────────────────
@@ -26,6 +26,11 @@ const LABELS = {
   bypass: [[BYPASS.AUTO, 'Auto Heel'], [BYPASS.EXTERNAL, 'External Wah'], [BYPASS.INTERNAL, 'WahouWah']],
   curve: [[CURVE.RAW, 'Natural'], [CURVE.LOG, 'Heel Boost'], [CURVE.EXP, 'Toe Boost']],
 };
+// Firmware 1.2.3 replaced the log / exp curves: LOG plays the whole range between 15 % and 85 % of the
+// travel (volume pedal driving a wah sound), EXP is a gentle S curve (wah pedal driving a volume sound).
+const CURVE_LABELS_OLD = LABELS.curve;
+const CURVE_LABELS_123 = [[CURVE.RAW, 'Natural'], [CURVE.LOG, 'Short Stroke'], [CURVE.EXP, 'Long Stroke']];
+const setCurveLabels = fw => { LABELS.curve = fw && fwAtLeast(fw, '1.2.3') ? CURVE_LABELS_123 : CURVE_LABELS_OLD; };
 const label = (k, v) => (LABELS[k].find(x => x[0] === v) || [0, '?'])[1];
 const COLORS = ['red', 'green', 'blue', 'yellow', 'aqua', 'purple'];
 const kSvg = i => `assets/K-${COLORS[i] || 'red'}.svg`;
@@ -439,7 +444,7 @@ const ui = {
       v.append(o, el('div', 'sep'));
       const auto = el('div', 'auto', `<span>AUTO</span><button class="circle"><img src="assets/autowah_check_${d.AUTO ? 'on' : 'off'}.svg" alt=""></button>`);
       auto.querySelector('button').onclick = () => {
-        if (d.BYPASS_SOURCE === BYPASS.AUTO || d.CURVE_RESPONSE === CURVE.LOG) return toast('Auto is not available with Auto Heel bypass or Heel Boost stroke');
+        if (d.BYPASS_SOURCE === BYPASS.AUTO || d.CURVE_RESPONSE === CURVE.LOG) return toast(`Auto is not available with Auto Heel bypass or ${label('curve', CURVE.LOG)} stroke`);
         d.AUTO = !d.AUTO; this.touch(); this.renderEdit();
       };
       v.append(auto, el('div', 'fastslow' + (d.AUTO ? '' : ' off'), '<span>FAST</span><span>SLOW</span>'));
@@ -622,6 +627,7 @@ async function startSession(transport, device) {
     loader(true, 'Pairing / reading pedal…');
     S.calibratedOnce = (await io.read(CH.first)).getUint8(0) === 0;   // first protected read: triggers bonding if needed
     S.fw = await io.firmware();
+    setCurveLabels(S.fw);
     loader(true, 'Syncing presets…');
     await syncFromPedal();
     io.patient = false;
