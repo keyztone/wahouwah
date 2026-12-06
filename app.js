@@ -2,7 +2,7 @@
 /* WahouWah web controller — Web Bluetooth port of the Keyztone Xamarin app.
    Protocol taken from Firmware/ble_wah.h and Keyztone.MyWahFactory (WahPedalCommunicationService, *DataHandshake). */
 
-const APP_VERSION = 'web 1.3.3';
+const APP_VERSION = 'web 1.3.4';
 const MIN_FW = '1.1.1';
 
 // ───────────────────────── Protocol ─────────────────────────
@@ -210,6 +210,7 @@ const S = {
   connected: false, presets: [], sel: 0, pedal: 0, mode: 'none', fw: null, calibratedOnce: true,
   calib: { EXP_STATUS: 0, WAH_STATUS: 0, WAH_GAIN: 0, EXP_HEEL: 0, EXP_TOE: 0, WAH_HEEL: 0, WAH_TOE: 0 },
   stroke: null,
+  pedalRange: { n: 0, min: Infinity, max: -Infinity },   // pedal values notified in play mode (preset sheet scope)
   midi: null,   // null = firmware without MIDI settings
   defaultPedal: +(localStorage.getItem('wah.defaultPedal') ?? 1),   // 0 = expression, 1 = wah (same default as the app)
 };
@@ -238,7 +239,11 @@ async function enterMode(m) {
   for (const u of NOTIF[m]) await io.notify(u, true);
 }
 function onNotify(u, dv) {
-  if (u === CH.pedal) { S.pedal = dv.getUint16(0, true); ui.pedalMoved(); }
+  if (u === CH.pedal) {
+    S.pedal = dv.getUint16(0, true);
+    if (S.mode === 'play') { const r = S.pedalRange; r.n++; r.min = Math.min(r.min, S.pedal); r.max = Math.max(r.max, S.pedal); }
+    ui.pedalMoved();
+  }
   else if (u === CH.pos) { setActive(dv.getUint8(0)); }
   else if (u === CH.calib) { Object.assign(S.calib, calibDecode(dv)); ui.pedalMoved(); }
   else if (u === CH.stroke) { S.stroke = strokeDecode(dv); }
@@ -576,14 +581,19 @@ const ui = {
       }
     }
   },
-  // Live pedal position 0..1 for the preset sheet (the pedal sends it after the stroke curve,
-  // between the heel and toe calibration of the active preset's controller)
+  // Live pedal for the preset sheet: { x: 0..1 or null, raw, n } or null before any notification.
+  // The pedal notifies its value after the stroke curve, clamped between heel and toe of the
+  // active preset's controller. The calibration characteristic read in play mode may hold zeros
+  // (the firmware only refreshes it during calibration), so when it is not usable the range is
+  // learned from the values seen: heel = lowest, toe = highest.
   livePedal() {
-    if (!S.connected) return null;
+    const r = S.pedalRange;
+    if (!S.connected || !r.n) return null;
     const p = S.presets[S.sel], wah = !p || p.data.SOURCE !== SRC.EXP;
-    const a = wah ? S.calib.WAH_HEEL : S.calib.EXP_HEEL, b = wah ? S.calib.WAH_TOE : S.calib.EXP_TOE;
-    if (a === b) return null;
-    return Math.max(0, Math.min(1, (S.pedal - a) / (b - a)));
+    let a = wah ? S.calib.WAH_HEEL : S.calib.EXP_HEEL, b = wah ? S.calib.WAH_TOE : S.calib.EXP_TOE;
+    const calOk = Math.abs(b - a) >= 100 && S.pedal >= Math.min(a, b) - 40 && S.pedal <= Math.max(a, b) + 40;
+    if (!calOk) { if (r.max - r.min < 100) return { x: null, raw: S.pedal, n: r.n }; a = r.min; b = r.max; }
+    return { x: Math.max(0, Math.min(1, (S.pedal - a) / (b - a))), raw: S.pedal, n: r.n };
   },
   async libActions(it) {
     const r = await modal((f, close) => {
@@ -734,7 +744,7 @@ function fail(e) {
 }
 async function dropped(msg) {
   if (!S.connected) return;
-  S.connected = false; S.mode = 'none'; ui.E = null; ui.W = null;
+  S.connected = false; S.mode = 'none'; S.pedalRange = { n: 0, min: Infinity, max: -Infinity }; ui.E = null; ui.W = null;
   $('#modal').hidden = true; loader(false);
   await ui.show('discover');
   discMsg(msg || 'Pedal disconnected.', true);

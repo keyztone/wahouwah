@@ -136,7 +136,7 @@ const presetSheet = (() => {
       '<p class="ps-legend"><i></i>Response curve <i class="pk"></i>Wah peak</p>';
     const [g, c] = box.querySelectorAll('canvas'), ctx = c.getContext('2d'), gx = g.getContext('2d');
     const [r1, r2] = box.querySelectorAll('.ps-read span'), slider = box.querySelector('input'), rb = box.querySelector('.ps-ctl button');
-    let W = 0, H = 0, rock = false, rockT = 0, ped = 0, manualAt = -1e9, curved = false, lastLive = null;
+    let liveRaw = null, W = 0, H = 0, rock = false, rockT = 0, ped = 0, manualAt = -1e9, curved = false, lastLive = null;
     const X = f => Math.log(f / FMIN) / Math.log(FMAX / FMIN) * W;
     const Y = db => (1 - (Math.min(DBMAX, Math.max(DBMIN, db)) - DBMIN) / (DBMAX - DBMIN)) * H;
     const fr = x => FMIN * (FMAX / FMIN) ** (x / W);
@@ -182,8 +182,8 @@ const presetSheet = (() => {
       if (d.AUTO) { const ph = (t * rate) % 1; x = ph < 0.5 ? ph * 2 : 2 - ph * 2; }
       else {
         const lv = live();   // the real pedal wins when it moves, unless the user just touched the controls
-        if (lv != null && lv !== lastLive && !rock && now - manualAt > 2000) { ped = lv; curved = true; if (slider) slider.value = Math.round(ped * 1000); }
-        lastLive = lv;
+        if (lv && lv.x != null && lv.n !== lastLive && !rock && now - manualAt > 2000) { ped = lv.x; curved = true; if (slider) slider.value = Math.round(ped * 1000); }
+        if (lv) { lastLive = lv.n; liveRaw = lv; }
         if (rock) { rockT += dt * Math.PI * 1.4; ped = 0.5 - 0.5 * Math.cos(rockT); if (slider) slider.value = Math.round(ped * 1000); }
         x = ped;
       }
@@ -207,7 +207,9 @@ const presetSheet = (() => {
       spot(pk, 16, 'rgba(255,250,230,1)');
       ctx.globalCompositeOperation = 'source-over';
       r1.textContent = s.level ? `Level ${s.dry >= 62.5 ? 'mute' : '-' + s.dry.toFixed(0) + ' dB'}` : `${FT[s.type] || ''} ${hz(s.f)} · Q ${s.q.toFixed(1)}`;
-      r2.textContent = `${d.AUTO ? 'Auto' : 'Pedal'} ${Math.round(x * 100)} %`;
+      r2.textContent = d.AUTO ? `Auto ${Math.round(x * 100)} %`
+        : liveRaw && liveRaw.x == null ? `Move the pedal heel to toe (${liveRaw.raw})`
+        : `Pedal ${Math.round(x * 100)} %` + (curved && liveRaw ? ` (${liveRaw.raw})` : '');
     }
     raf = requestAnimationFrame(frame);
     stopFn = () => { cancelAnimationFrame(raf); ro.disconnect(); };
