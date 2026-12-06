@@ -157,3 +157,9 @@ input[type=range]:disabled { opacity: .35; }
 .mgrid select option { background: #2E3337; color: #fff; }
 .warn { color: #ff8b7a; min-height: 0; } .warn:empty { display: none; }
 #m-reset { align-self: center; }
+
+/* Power-up buttons reminder (discover page) */
+.buttons-help { font-size: 12px; color: var(--gray); text-align: left; max-width: 340px; background: #0003; border-radius: 8px; padding: 10px 12px; }
+.buttons-help .bh-title { margin: 0 0 6px; color: var(--primary); text-align: center; font-size: 13px; }
+.buttons-help dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; margin: 0; }
+.buttons-help dt { color: #fff; white-space: nowrap; } .buttons-help dd { margin: 0; }

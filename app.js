@@ -2,7 +2,7 @@
 /* WahouWah web controller — Web Bluetooth port of the Keyztone Xamarin app.
    Protocol taken from Firmware/ble_wah.h and Keyztone.MyWahFactory (WahPedalCommunicationService, *DataHandshake). */
 
-const APP_VERSION = 'web 1.3.1';
+const APP_VERSION = 'web 1.3.2';
 const MIN_FW = '1.1.1';
 
 // ───────────────────────── Protocol ─────────────────────────
@@ -739,7 +739,7 @@ async function startSession(transport, device) {
     io.patient = false; loader(false); console.error(e);
     try { io.disconnect(); } catch (x) { /* ignore */ }
     const win = /Windows/.test(navigator.userAgent) ? '\n\nOn Windows, pair the pedal first in Settings → Bluetooth & devices → Add device, then connect here.' : '';
-    discMsg(`Can not connect to device.\n${e && e.message ? e.message : e}\n\nIf the pedal was already paired with another phone, or the bond was cleared on only one side, see "Pairing help" below.${win}`, true);
+    discMsg(`Can not connect to the pedal.\n${e && e.message ? e.message : e}\n\nTo fix it:\n1. In the phone's Bluetooth settings, forget "WahouWah".\n2. Power the pedal up while holding PRESET DOWN (clears its pairings, presets are kept).\n3. Within one minute, press CONNECT and accept the pairing request.${win}`, true);
     $('#btn-reconnect').hidden = io !== ble || !ble.dev;
     return;
   }

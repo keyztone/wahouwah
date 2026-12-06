@@ -20,14 +20,24 @@
       <p id="disc-msg" class="msg"></p>
       <button id="btn-connect" class="btn big">CONNECT TO WAHOUWAH</button>
       <button id="btn-reconnect" class="btn" hidden>RECONNECT</button>
+      <div class="buttons-help">
+        <p class="bh-title">Hold a button while powering up the pedal</p>
+        <dl>
+          <dt>No button</dt><dd>Normal start. A new phone can pair during the first minute.</dd>
+          <dt>PRESET DOWN</dt><dd>Forgets all paired phones, computers and MIDI controller. Presets are kept.</dd>
+          <dt>PRESET UP</dt><dd>Restores the factory presets. Pairings are kept.</dd>
+          <dt>ON / OFF</dt><dd>Pairs a Bluetooth MIDI controller (30 s, keep it close).</dd>
+        </dl>
+      </div>
       <details class="help">
         <summary>Pairing help</summary>
-        <p>The pedal only accepts the phone it is bonded with. If the connection fails:</p>
+        <p>The pedal only accepts the phone it is paired with. If the connection fails, or Android asks to pair every time:</p>
         <ol>
-          <li>In Android Bluetooth settings, forget "WahouWah".</li>
-          <li>Clear the bond on the pedal (same procedure as with the native app).</li>
-          <li>Come back here, press CONNECT and accept the pairing request.</li>
+          <li>In the phone's Bluetooth settings, forget "WahouWah".</li>
+          <li>Power the pedal up while holding PRESET DOWN. This clears its pairings (presets are kept).</li>
+          <li>Within one minute, come back here, press CONNECT and accept the pairing request.</li>
         </ol>
+        <p>After that, Android connects without asking again. Pair your MIDI controller again afterwards (hold ON / OFF at power-up).</p>
       </details>
       <button id="btn-demo" class="link">Demo mode (no pedal)</button>
       <p id="disc-ver" class="ver"></p>
