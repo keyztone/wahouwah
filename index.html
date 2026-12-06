@@ -74,6 +74,13 @@
       <div id="c-seg" class="seg"><button data-v="1">WAH</button><button data-v="0">EXPRESSION</button></div>
       <p class="cap">All factory presets will be reassigned to the controller of your choice. You can also assign either Expression or Wah pedal in the live edit page and save the preset as a user preset.</p>
     </div>
+    <div id="c-midi" class="band midi" hidden>
+      <p>MIDI Settings</p>
+      <p class="cap">Program Change (PC) numbers received from your Bluetooth MIDI controller, as typed in the controller (counting from 0). On / Off only acts when the preset's bypass is set to WahouWah.</p>
+      <div id="m-grid" class="mgrid"></div>
+      <p id="m-warn" class="cap warn"></p>
+      <button id="m-reset" class="link">Restore default MIDI settings</button>
+    </div>
   </section>
 
   <!-- Calibration wizard -->
