@@ -2,7 +2,7 @@
 /* WahouWah web controller — Web Bluetooth port of the Keyztone Xamarin app.
    Protocol taken from Firmware/ble_wah.h and Keyztone.MyWahFactory (WahPedalCommunicationService, *DataHandshake). */
 
-const APP_VERSION = 'web 1.3.0';
+const APP_VERSION = 'web 1.3.1';
 const MIN_FW = '1.1.1';
 
 // ───────────────────────── Protocol ─────────────────────────
@@ -12,15 +12,23 @@ const MIDI_SVC = '03b80e5a-ede8-4b33-a751-6ce34ec4c700';   // BLE MIDI service; 
 const CH = { pos: uuid('1401'), pedal: uuid('1406'), calib: uuid('1407'), stroke: uuid('1408'), first: uuid('1416'), mac: uuid('1417'), midi: uuid('1418') };
 const presetCh = i => uuid('141' + i);
 const MAX_PRESETS = 6;
-// MIDI settings (firmware 1.2.4+, characteristic 1418 in the MIDI service, 9 bytes): [0] format version = 1, [1] channel (0 = all, 1..16),
-// [2] Program Change that toggles the bypass, [3..8] Program Change that selects preset 1..6. 0xFF = not used.
-const MIDI_NONE = 0xFF, MIDI_FMT = 1;
-const MIDI_DEFAULT = { channel: 0, bypass: 0, presets: [1, 2, 3, 4, 5, 6] };
+// MIDI settings (firmware 1.2.4+, characteristic 1418 in the MIDI service). 0xFF = not used. Byte [0] is the format version:
+//  v1, 9 bytes:  [1] channel (0 = all, 1..16), [2] PC that toggles the bypass, [3..8] PC that selects preset 1..6.
+//  v2, 11 bytes: [1] channel, [2] PC toggle, [3] PC bypass on (wah off), [4] PC bypass off (wah on), [5..10] PC preset 1..6.
+// When a PC is used twice the firmware takes the first match in this byte order.
+const MIDI_NONE = 0xFF;
+const MIDI_DEFAULT = {
+  1: { fmt: 1, channel: 0, toggle: 0, bypassOn: MIDI_NONE, bypassOff: MIDI_NONE, presets: [1, 2, 3, 4, 5, 6] },
+  2: { fmt: 2, channel: 0, toggle: MIDI_NONE, bypassOn: 7, bypassOff: 8, presets: [1, 2, 3, 4, 5, 6] },
+};
 function midiDecode(dv) {
-  if (dv.byteLength < 9) throw new Error('Unexpected MIDI settings size: ' + dv.byteLength);
-  return { channel: dv.getUint8(1), bypass: dv.getUint8(2), presets: [3, 4, 5, 6, 7, 8].map(i => dv.getUint8(i)) };
+  const fmt = dv.byteLength ? dv.getUint8(0) : 0, b = i => dv.getUint8(i);
+  if (fmt === 1 && dv.byteLength >= 9) return { fmt, channel: b(1), toggle: b(2), bypassOn: MIDI_NONE, bypassOff: MIDI_NONE, presets: [3, 4, 5, 6, 7, 8].map(b) };
+  if (fmt === 2 && dv.byteLength >= 11) return { fmt, channel: b(1), toggle: b(2), bypassOn: b(3), bypassOff: b(4), presets: [5, 6, 7, 8, 9, 10].map(b) };
+  throw new Error(`Unknown MIDI settings format ${fmt} (${dv.byteLength} bytes): update the web app`);
 }
-const midiEncode = m => new Uint8Array([MIDI_FMT, m.channel, m.bypass, ...m.presets]);
+const midiClone = m => ({ ...m, presets: [...m.presets] });
+const midiEncode = m => new Uint8Array(m.fmt === 1 ? [1, m.channel, m.toggle, ...m.presets] : [2, m.channel, m.toggle, m.bypassOn, m.bypassOff, ...m.presets]);
 
 const STATUS = { EDIT: 0, SAVE: 1 };
 const MODE = { WAH: 0, LEVEL: 1 };
@@ -172,7 +180,7 @@ const mock = {
     this.mem[CH.calib] = calibEncode({ SOURCE: SRC.WAH, EXP_STATUS: CAL.DONE, WAH_STATUS: CAL.DONE, DATA: 0, WAH_GAIN: 63, EXP_HEEL: 60, EXP_TOE: 950, WAH_HEEL: 80, WAH_TOE: 900 });
     this.mem[CH.stroke] = new Uint8Array(12);
     this.mem[CH.first] = new Uint8Array([0]);
-    this.mem[CH.midi] = midiEncode(MIDI_DEFAULT);
+    this.mem[CH.midi] = midiEncode(MIDI_DEFAULT[2]);
     this.timer = setInterval(() => {
       if (!this.subs.has(CH.pedal)) return;
       this.t += 0.08;
@@ -602,7 +610,7 @@ const ui = {
       for (const [v, l] of opts) { const o = el('option', '', esc(l)); o.value = v; s.append(o); }
       s.value = value;
       s.onchange = async () => {
-        const old = { ...m, presets: [...m.presets] };
+        const old = midiClone(m);
         onchange(+s.value);
         try { await saveMidi(m); toast('MIDI settings saved'); }
         catch (e) { Object.assign(m, old); fail(e); }
@@ -615,15 +623,21 @@ const ui = {
     const grid = $('#m-grid'); grid.innerHTML = '';
     const row = (label, s) => { grid.append(el('label', '', esc(label)), s); };
     row('MIDI channel', sel(m.channel, chOpts, v => m.channel = v));
-    row('On / Off (bypass)', sel(m.bypass, pcOpts, v => m.bypass = v));
+    row(m.fmt === 1 ? 'On / Off (bypass)' : 'On / Off toggle', sel(m.toggle, pcOpts, v => m.toggle = v));
+    if (m.fmt >= 2) {
+      row('Wah off (bypass on)', sel(m.bypassOn, pcOpts, v => m.bypassOn = v));
+      row('Wah on (bypass off)', sel(m.bypassOff, pcOpts, v => m.bypassOff = v));
+    }
     m.presets.forEach((pc, i) => row('Preset ' + (i + 1), sel(pc, pcOpts, v => m.presets[i] = v)));
-    const used = [m.bypass, ...m.presets].filter(v => v !== MIDI_NONE);
+    const used = (m.fmt === 1 ? [m.toggle] : [m.toggle, m.bypassOn, m.bypassOff]).concat(m.presets).filter(v => v !== MIDI_NONE);
     const dup = used.filter((v, i) => used.indexOf(v) !== i);
     $('#m-warn').textContent = dup.length ? `PC ${[...new Set(dup)].join(', ')} is used twice: only the first line in this list will react to it.` : '';
     $('#m-reset').onclick = async () => {
-      if (!(await confirmBox('Restore the default MIDI settings (all channels, PC 0 = on/off, PC 1 to 6 = presets 1 to 6)?', 'MIDI'))) return;
-      const old = { ...m, presets: [...m.presets] };
-      Object.assign(m, { ...MIDI_DEFAULT, presets: [...MIDI_DEFAULT.presets] });
+      const d = MIDI_DEFAULT[m.fmt];
+      const txt = m.fmt === 1 ? 'PC 0 = on/off' : `PC ${d.bypassOn} = wah off, PC ${d.bypassOff} = wah on`;
+      if (!(await confirmBox(`Restore the default MIDI settings (all channels, ${txt}, PC 1 to 6 = presets 1 to 6)?`, 'MIDI'))) return;
+      const old = midiClone(m);
+      Object.assign(m, midiClone(d));
       try { await saveMidi(m); toast('MIDI settings saved'); } catch (e) { Object.assign(m, old); fail(e); }
       this.renderMidi();
     };
