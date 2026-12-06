@@ -2,15 +2,25 @@
 /* WahouWah web controller — Web Bluetooth port of the Keyztone Xamarin app.
    Protocol taken from Firmware/ble_wah.h and Keyztone.MyWahFactory (WahPedalCommunicationService, *DataHandshake). */
 
-const APP_VERSION = 'web 1.2.0';
+const APP_VERSION = 'web 1.3.0';
 const MIN_FW = '1.1.1';
 
 // ───────────────────────── Protocol ─────────────────────────
 const uuid = s => `214d${s}-df5f-73a4-2345-4c190000e9a9`;
 const SVC = uuid('1400');
-const CH = { pos: uuid('1401'), pedal: uuid('1406'), calib: uuid('1407'), stroke: uuid('1408'), first: uuid('1416'), mac: uuid('1417') };
+const MIDI_SVC = '03b80e5a-ede8-4b33-a751-6ce34ec4c700';   // BLE MIDI service; also holds the MIDI settings (1418)
+const CH = { pos: uuid('1401'), pedal: uuid('1406'), calib: uuid('1407'), stroke: uuid('1408'), first: uuid('1416'), mac: uuid('1417'), midi: uuid('1418') };
 const presetCh = i => uuid('141' + i);
 const MAX_PRESETS = 6;
+// MIDI settings (firmware 1.2.4+, characteristic 1418 in the MIDI service, 9 bytes): [0] format version = 1, [1] channel (0 = all, 1..16),
+// [2] Program Change that toggles the bypass, [3..8] Program Change that selects preset 1..6. 0xFF = not used.
+const MIDI_NONE = 0xFF, MIDI_FMT = 1;
+const MIDI_DEFAULT = { channel: 0, bypass: 0, presets: [1, 2, 3, 4, 5, 6] };
+function midiDecode(dv) {
+  if (dv.byteLength < 9) throw new Error('Unexpected MIDI settings size: ' + dv.byteLength);
+  return { channel: dv.getUint8(1), bypass: dv.getUint8(2), presets: [3, 4, 5, 6, 7, 8].map(i => dv.getUint8(i)) };
+}
+const midiEncode = m => new Uint8Array([MIDI_FMT, m.channel, m.bypass, ...m.presets]);
 
 const STATUS = { EDIT: 0, SAVE: 1 };
 const MODE = { WAH: 0, LEVEL: 1 };
@@ -95,7 +105,7 @@ const ble = {
   async request() {
     return navigator.bluetooth.requestDevice({
       filters: [{ services: [SVC] }, { namePrefix: 'Wahou' }],
-      optionalServices: [SVC, 'device_information'],
+      optionalServices: [SVC, MIDI_SVC, 'device_information'],
     });
   },
   async open() {
@@ -108,6 +118,8 @@ const ble = {
         this.ch[c.uuid] = c;
         c.addEventListener('characteristicvaluechanged', e => this.onNotify && this.onNotify(c.uuid, e.target.value));
       }
+      // MIDI settings live in the MIDI service (firmware 1.2.4+). Absent on older firmware: the section stays hidden.
+      try { const ms = await g.getPrimaryService(MIDI_SVC); this.ch[CH.midi] = await ms.getCharacteristic(CH.midi); } catch (e) { /* no MIDI settings */ }
     } finally { this.opening = false; }
   },
   async connect(dev) {
@@ -136,6 +148,7 @@ const ble = {
     this.queue = p.catch(() => {});
     return p;
   },
+  has(u) { return !!this.ch[u]; },
   char(u) { const c = this.ch[u]; if (!c) throw new Error('Characteristic not found: ' + u.slice(4, 8)); return c; },
   read(u) { return this.op(() => this.char(u).readValue()); },
   write(u, bytes) { return this.op(() => this.char(u).writeValueWithResponse(bytes)); },
@@ -159,6 +172,7 @@ const mock = {
     this.mem[CH.calib] = calibEncode({ SOURCE: SRC.WAH, EXP_STATUS: CAL.DONE, WAH_STATUS: CAL.DONE, DATA: 0, WAH_GAIN: 63, EXP_HEEL: 60, EXP_TOE: 950, WAH_HEEL: 80, WAH_TOE: 900 });
     this.mem[CH.stroke] = new Uint8Array(12);
     this.mem[CH.first] = new Uint8Array([0]);
+    this.mem[CH.midi] = midiEncode(MIDI_DEFAULT);
     this.timer = setInterval(() => {
       if (!this.subs.has(CH.pedal)) return;
       this.t += 0.08;
@@ -178,6 +192,7 @@ const mock = {
     }
   },
   async notify(u, on) { on ? this.subs.add(u) : this.subs.delete(u); },
+  has(u) { return u in this.mem; },
   async firmware() { return '1.1.1'; },
 };
 let io = ble;
@@ -187,6 +202,7 @@ const S = {
   connected: false, presets: [], sel: 0, pedal: 0, mode: 'none', fw: null, calibratedOnce: true,
   calib: { EXP_STATUS: 0, WAH_STATUS: 0, WAH_GAIN: 0, EXP_HEEL: 0, EXP_TOE: 0, WAH_HEEL: 0, WAH_TOE: 0 },
   stroke: null,
+  midi: null,   // null = firmware without MIDI settings
   defaultPedal: +(localStorage.getItem('wah.defaultPedal') ?? 1),   // 0 = expression, 1 = wah (same default as the app)
 };
 const defaultSource = () => S.defaultPedal === 0 ? SRC.EXP : SRC.WAH;
@@ -233,6 +249,8 @@ async function syncFromPedal() {
   S.sel = Math.min((await io.read(CH.pos)).getUint8(0), MAX_PRESETS - 1);
   try { Object.assign(S.calib, calibDecode(await io.read(CH.calib))); } catch (e) { /* keep defaults */ }
   try { S.stroke = strokeDecode(await io.read(CH.stroke)); } catch (e) { /* unused by the UI */ }
+  S.midi = null;
+  if (io.has(CH.midi)) { try { S.midi = midiDecode(await io.read(CH.midi)); } catch (e) { console.warn('MIDI settings', e); } }
 }
 const storeTemp = (data, pos) => io.write(presetCh(pos), presetEncode({ ...data, STATUS: STATUS.EDIT }));
 const saveFlash = (data, pos) => io.write(presetCh(pos), presetEncode({ ...data, STATUS: STATUS.SAVE }));
@@ -251,6 +269,7 @@ function sendCalib(source, status, gain) {
   S.calib.EXP_STATUS = c.EXP_STATUS; S.calib.WAH_STATUS = c.WAH_STATUS; S.calib.WAH_GAIN = c.WAH_GAIN;
   return io.write(CH.calib, calibEncode(c));
 }
+const saveMidi = m => io.write(CH.midi, midiEncode(m));
 const fwAtLeast = (v, min) => {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v || ''), n = min.split('.').map(Number);
   if (!m) return false;
@@ -570,6 +589,44 @@ const ui = {
         loader(false); this.renderCalib();
       };
     });
+    this.renderMidi();
+  },
+
+  // MIDI settings (firmware with characteristic 1418 only)
+  renderMidi() {
+    const box = $('#c-midi'), m = S.midi;
+    box.hidden = !m;
+    if (!m) return;
+    const sel = (value, opts, onchange) => {
+      const s = el('select', 'drop');
+      for (const [v, l] of opts) { const o = el('option', '', esc(l)); o.value = v; s.append(o); }
+      s.value = value;
+      s.onchange = async () => {
+        const old = { ...m, presets: [...m.presets] };
+        onchange(+s.value);
+        try { await saveMidi(m); toast('MIDI settings saved'); }
+        catch (e) { Object.assign(m, old); fail(e); }
+        this.renderMidi();
+      };
+      return s;
+    };
+    const pcOpts = [[MIDI_NONE, 'None'], ...Array.from({ length: 128 }, (_, i) => [i, 'PC ' + i])];
+    const chOpts = [[0, 'All channels'], ...Array.from({ length: 16 }, (_, i) => [i + 1, 'Channel ' + (i + 1)])];
+    const grid = $('#m-grid'); grid.innerHTML = '';
+    const row = (label, s) => { grid.append(el('label', '', esc(label)), s); };
+    row('MIDI channel', sel(m.channel, chOpts, v => m.channel = v));
+    row('On / Off (bypass)', sel(m.bypass, pcOpts, v => m.bypass = v));
+    m.presets.forEach((pc, i) => row('Preset ' + (i + 1), sel(pc, pcOpts, v => m.presets[i] = v)));
+    const used = [m.bypass, ...m.presets].filter(v => v !== MIDI_NONE);
+    const dup = used.filter((v, i) => used.indexOf(v) !== i);
+    $('#m-warn').textContent = dup.length ? `PC ${[...new Set(dup)].join(', ')} is used twice: only the first line in this list will react to it.` : '';
+    $('#m-reset').onclick = async () => {
+      if (!(await confirmBox('Restore the default MIDI settings (all channels, PC 0 = on/off, PC 1 to 6 = presets 1 to 6)?', 'MIDI'))) return;
+      const old = { ...m, presets: [...m.presets] };
+      Object.assign(m, { ...MIDI_DEFAULT, presets: [...MIDI_DEFAULT.presets] });
+      try { await saveMidi(m); toast('MIDI settings saved'); } catch (e) { Object.assign(m, old); fail(e); }
+      this.renderMidi();
+    };
   },
 
   // Calibration wizard: toe → heel → confirmation

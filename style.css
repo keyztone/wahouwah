@@ -148,3 +148,12 @@ input[type=range]:disabled { opacity: .35; }
 @keyframes rot { to { transform: rotate(360deg); } }
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #000c; border: 1px solid var(--pop-border); padding: 9px 16px; border-radius: 20px; font-size: 13px; z-index: 30; max-width: 90vw; text-align: center; }
 .sweep { text-align: center; font-size: 12px; opacity: .8; margin: 4px 0 0; }
+
+/* MIDI settings */
+.midi { margin-top: 0; border-top: 0; display: flex; flex-direction: column; }
+.mgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; align-items: center; padding: 0 10px; }
+.mgrid label { font-size: 13px; text-transform: uppercase; }
+.mgrid select.drop { appearance: none; -webkit-appearance: none; border: 0; padding-right: 10px; font-family: inherit; font-weight: 600; }
+.mgrid select option { background: #2E3337; color: #fff; }
+.warn { color: #ff8b7a; min-height: 0; } .warn:empty { display: none; }
+#m-reset { align-self: center; }

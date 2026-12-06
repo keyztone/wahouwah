@@ -1,5 +1,5 @@
 // Offline cache: network first, falling back to the cached copy.
-const CACHE = 'wahouwah-v4';
+const CACHE = 'wahouwah-v5';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
