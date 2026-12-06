@@ -29,4 +29,4 @@ Service `214d1400-df5f-73a4-2345-4c190000e9a9`; characteristics `214dXXXX-…`, 
 | 1417 | MAC address (read) |
 
 ## Files
-`index.html`, `style.css`, `app.js` (all logic), `factoryPresets.json` (46 factory presets), `sw.js` + `manifest.webmanifest` (install/offline), `assets/` (graphics and font from the app).
+`index.html`, `style.css`, `app.js` (all logic), `presetSheet.js` (preset texts and the frequency response scope shown with the "i" button in the Presets library), `factoryPresets.json` (46 factory presets), `sw.js` + `manifest.webmanifest` (install/offline), `assets/` (graphics and font from the app).

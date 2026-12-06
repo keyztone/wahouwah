@@ -2,7 +2,7 @@
 /* WahouWah web controller — Web Bluetooth port of the Keyztone Xamarin app.
    Protocol taken from Firmware/ble_wah.h and Keyztone.MyWahFactory (WahPedalCommunicationService, *DataHandshake). */
 
-const APP_VERSION = 'web 1.3.2';
+const APP_VERSION = 'web 1.3.3';
 const MIN_FW = '1.1.1';
 
 // ───────────────────────── Protocol ─────────────────────────
@@ -384,11 +384,11 @@ function meter({ wah, zone, toeOn = true, heelOn = true }) {
 
 // ───────────────────────── Pages ─────────────────────────
 const ui = {
-  page: 'discover', E: null, W: null, libFilter: 0, onPedal: null,
+  page: 'discover', E: null, W: null, libFilter: 0, libOpen: null, onPedal: null,
 
   async show(page) {
     if (this.page === 'edit' && page !== 'edit' && !(await this.leaveEdit())) return;
-    this.page = page; this.onPedal = null;
+    this.page = page; this.onPedal = null; presetSheet.stop();
     for (const p of ['discover', 'home', 'edit', 'lib', 'calib', 'wiz']) $('#p-' + p).hidden = p !== page;
     $('#tabs').hidden = page === 'discover' || page === 'wiz';
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === page));
@@ -558,14 +558,32 @@ const ui = {
     $('#l-filter span').textContent = cat;
     $('#l-filter').onclick = async () => { const r = await pick('Filter Type', cats.map((c, i) => ({ label: c, value: i }))); if (r !== undefined) { this.libFilter = r; this.renderLib(); } };
     const items = isUser ? lib.user.map(d => ({ data: d, factory: false })) : lib.factory.filter(f => f.category === cat);
-    const list = $('#l-list'); list.innerHTML = '';
+    const list = $('#l-list'); list.innerHTML = ''; presetSheet.stop();
     if (!items.length) list.append(el('p', 'cap', 'No preset here yet. Save a preset from the Live Edit page to add it.'));
     for (const it of items) {
       const idx = S.presets.findIndex(p => eqExceptStatus(p.data, it.data));
-      const row = el('button', 'row', `<div class="circle ${idx < 0 ? 'empty' : ''}"><img src="${kSvg(Math.max(idx, 0))}" alt=""></div><span>${esc(it.data.NAME)}</span><div class="circle go"><img src="assets/shape-arrow.svg" alt=""></div>`);
+      const tx = presetSheet.texts(it.data, it.factory), on = this.libOpen === it.data;
+      const row = el('button', 'row', `<div class="circle ${idx < 0 ? 'empty' : ''}"><img src="${kSvg(Math.max(idx, 0))}" alt=""></div><span>${esc(it.data.NAME)}${tx ? `<small>${esc(tx[0])}</small>` : ''}</span><div class="circle go"><img src="assets/shape-arrow.svg" alt=""></div>`);
       row.onclick = () => this.libActions(it);
-      list.append(row);
+      const info = el('button', 'info' + (on ? ' on' : ''), on ? '×' : 'i');
+      info.setAttribute('aria-label', `About ${it.data.NAME}`); info.setAttribute('aria-expanded', on);
+      info.onclick = () => { this.libOpen = on ? null : it.data; this.renderLib(); };
+      const line = el('div', 'lrow'); line.append(row, info); list.append(line);
+      if (on) {
+        const box = el('div', 'psheet'); list.append(box);
+        presetSheet.open(box, it.data, it.factory, () => this.livePedal());
+        requestAnimationFrame(() => line.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+      }
     }
+  },
+  // Live pedal position 0..1 for the preset sheet (the pedal sends it after the stroke curve,
+  // between the heel and toe calibration of the active preset's controller)
+  livePedal() {
+    if (!S.connected) return null;
+    const p = S.presets[S.sel], wah = !p || p.data.SOURCE !== SRC.EXP;
+    const a = wah ? S.calib.WAH_HEEL : S.calib.EXP_HEEL, b = wah ? S.calib.WAH_TOE : S.calib.EXP_TOE;
+    if (a === b) return null;
+    return Math.max(0, Math.min(1, (S.pedal - a) / (b - a)));
   },
   async libActions(it) {
     const r = await modal((f, close) => {
