@@ -188,3 +188,11 @@ input[type=range]:disabled { opacity: .35; }
 .ps-legend { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #AEB3BA; margin: 8px 0 0; }
 .ps-legend i { width: 16px; height: 3px; border-radius: 2px; background: var(--primary); box-shadow: 0 0 6px var(--primary); }
 .ps-legend i.pk { width: 8px; height: 8px; border-radius: 50%; background: #FFF0C8; margin-left: 10px; }
+
+/* Calibration tab: MIDI controller help and About (app / pedal info) */
+.mhelp { margin: 16px 12px 0; padding: 12px 14px; background: #22262B; border: 1px solid #ffffff14; border-radius: 10px; font-size: 13px; color: #AEB3BA; }
+.mhelp p { margin: 0 0 4px; } .mhelp ul, .mhelp ol { margin: 0 0 4px; padding-left: 20px; }
+.mhelp .mh-title { color: var(--primary); font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+.mhelp .mh-h { color: #fff; font-weight: 600; margin-top: 8px; }
+.about { margin-bottom: 20px; }
+.agrid { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; } .agrid span:nth-child(odd) { color: #AEB3BA; } .agrid span:nth-child(even) { color: #fff; }

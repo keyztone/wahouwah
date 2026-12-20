@@ -2,7 +2,7 @@
 /* WahouWah web controller — Web Bluetooth port of the Keyztone Xamarin app.
    Protocol taken from Firmware/ble_wah.h and Keyztone.MyWahFactory (WahPedalCommunicationService, *DataHandshake). */
 
-const APP_VERSION = 'web 1.3.4';
+const APP_VERSION = 'web 1.4.0';
 const MIN_FW = '1.1.1';
 
 // ───────────────────────── Protocol ─────────────────────────
@@ -168,6 +168,16 @@ const ble = {
       return new TextDecoder().decode(v).replace(/\0/g, '').trim();
     } catch (e) { return null; }
   },
+  // Other Device Information strings, shown in the Calibration tab (missing ones are skipped)
+  async deviceInfo() {
+    const out = { name: this.dev && this.dev.name };
+    let svc;
+    try { svc = await this.dev.gatt.getPrimaryService('device_information'); } catch (e) { return out; }
+    for (const [k, c] of [['hw', 'hardware_revision_string'], ['mfr', 'manufacturer_name_string'], ['model', 'model_number_string']]) {
+      try { out[k] = new TextDecoder().decode(await (await svc.getCharacteristic(c)).readValue()).replace(/\0/g, '').trim(); } catch (e) { /* absent */ }
+    }
+    return out;
+  },
 };
 
 // ───────────────────────── Transport: demo (no pedal) ─────────────────────────
@@ -202,6 +212,7 @@ const mock = {
   async notify(u, on) { on ? this.subs.add(u) : this.subs.delete(u); },
   has(u) { return u in this.mem; },
   async firmware() { return '1.1.1'; },
+  async deviceInfo() { return { name: 'WahouWah (demo)', hw: 'demo', mfr: 'Keyztone', model: 'WahouWah' }; },
 };
 let io = ble;
 
@@ -626,13 +637,42 @@ const ui = {
       };
     });
     this.renderMidi();
+    this.renderAbout();
+  },
+
+  // App and paired pedal info (Device Information service)
+  renderAbout() {
+    const i = S.info || {};
+    const rows = [['App', APP_VERSION], ['Pedal', i.name], ['Firmware', S.fw || 'unknown'], ['Hardware', i.hw], ['Manufacturer', i.mfr], ['Model', i.model],
+      ['MIDI settings', S.midi ? 'format v' + S.midi.fmt : 'not available (firmware 1.2.4 or later)']];
+    $('#c-about-grid').innerHTML = rows.filter(r => r[1]).map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join('');
+  },
+
+  // MIDI controller help: mapping read from the pedal (consecutive runs grouped), how to pair / forget, phone priority
+  midiSummary(m) {
+    const lines = [], p = m.presets;
+    for (let i = 0; i < 6;) {
+      if (p[i] === MIDI_NONE) { i++; continue; }
+      let j = i;
+      while (j + 1 < 6 && p[j + 1] !== MIDI_NONE && p[j + 1] === p[j] + 1) j++;
+      lines.push(j > i ? `PC ${p[i]} to ${p[j]} → presets ${i + 1} to ${j + 1}` : `PC ${p[i]} → preset ${i + 1}`);
+      i = j + 1;
+    }
+    if (m.fmt >= 2) {
+      if (m.bypassOn !== MIDI_NONE) lines.push(`PC ${m.bypassOn} → wah off`);
+      if (m.bypassOff !== MIDI_NONE) lines.push(`PC ${m.bypassOff} → wah on`);
+    }
+    lines.push(m.toggle !== MIDI_NONE ? `PC ${m.toggle} → wah on / off toggle` : 'On / off toggle: none');
+    return lines;
   },
 
   // MIDI settings (firmware with characteristic 1418 only)
   renderMidi() {
     const box = $('#c-midi'), m = S.midi;
-    box.hidden = !m;
+    box.hidden = !m; $('#c-mhelp').hidden = !m;
     if (!m) return;
+    $('#mh-chan').textContent = m.channel === 0 ? 'all channels' : 'channel ' + m.channel;
+    $('#mh-map').innerHTML = this.midiSummary(m).map(l => `<li>${esc(l)}</li>`).join('');
     const sel = (value, opts, onchange) => {
       const s = el('select', 'drop');
       for (const [v, l] of opts) { const o = el('option', '', esc(l)); o.value = v; s.append(o); }
@@ -760,6 +800,7 @@ async function startSession(transport, device) {
     S.calibratedOnce = (await io.read(CH.first)).getUint8(0) === 0;   // first protected read: triggers bonding if needed
     S.fw = await io.firmware();
     setCurveLabels(S.fw);
+    S.info = await io.deviceInfo().catch(() => ({}));
     loader(true, 'Syncing presets…');
     await syncFromPedal();
     io.patient = false;
